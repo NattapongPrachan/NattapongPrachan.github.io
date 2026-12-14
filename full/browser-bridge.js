@@ -96,8 +96,90 @@
       } catch (e) { fail(e); } };
     }); changed(); return data.records.length;
   }
+
+  // Phase 2: workspace snapshots include the editor database plus only known
+  // Character Studio libraries. Browser/session credentials are never exported.
+  const WFORMAT='storystudio.workspace/1';
+  const LIB_KEYS=Object.freeze(['v4studio.anims','v4studio.packs','v4studio.poses','v4studio.presets','v4studio.wardrobe']);
+  function canonical(v) {
+    if(v===null || typeof v!=='object') return JSON.stringify(v);
+    if(Array.isArray(v)) return '['+v.map(canonical).join(',')+']';
+    return '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+canonical(v[k])).join(',')+'}';
+  }
+  function readLibraries() {
+    const out={};
+    for(const k of LIB_KEYS) {
+      const v=localStorage.getItem(k);
+      if(v!==null) out[k]=v;
+    }
+    return out;
+  }
+  function normalizeWorkspace(value) {
+    if(!value || value.format!==WFORMAT || !Array.isArray(value.records) || value.records.length>50000 || !value.libraries || typeof value.libraries!=='object' || Array.isArray(value.libraries)) throw Error('Invalid workspace format');
+    const seen=new Set(), records=[];
+    for(const r of value.records) {
+      if(!r || !r.data || typeof r.data!=='object' || Array.isArray(r.data)) throw Error('Invalid workspace record');
+      validPath(r.path,'doc');
+      if(seen.has(r.path)) throw Error('Duplicate workspace record');
+      seen.add(r.path);
+      records.push({path:r.path,data:JSON.parse(JSON.stringify(r.data))});
+    }
+    records.sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
+    const libraries={};
+    for(const k of Object.keys(value.libraries)) {
+      if(!LIB_KEYS.includes(k)) throw Error('Unsupported library key');
+      const v=value.libraries[k];
+      if(typeof v!=='string' || v.length>6*1024*1024) throw Error('Invalid library value');
+      const parsed=JSON.parse(v);
+      if(!parsed || typeof parsed!=='object' || Array.isArray(parsed)) throw Error('Invalid Character Studio library');
+      libraries[k]=v;
+    }
+    return {format:WFORMAT,records,libraries};
+  }
+  const recordKey=rows=>canonical(normalizeWorkspace({format:WFORMAT,records:rows,libraries:{}}).records);
+  async function exportWorkspace() {
+    const first=readLibraries(), records=await all(), last=readLibraries();
+    if(canonical(first)!==canonical(last)) throw Error('Library changed during snapshot; close other editor tabs and retry');
+    return normalizeWorkspace({format:WFORMAT,records,libraries:last});
+  }
+  // Compare-and-swap protects edits made while a network pull was in progress.
+  // IndexedDB is transactional. localStorage is separate; restore the prior
+  // values on failure, without overwriting another tab's newer library edits.
+  async function replaceWorkspace(nextValue,expectedValue) {
+    const next=normalizeWorkspace(nextValue),expected=normalizeWorkspace(expectedValue);
+    const prior=readLibraries(), writes=[];
+    if(canonical(prior)!==canonical(expected.libraries)) throw Error('Local library changed; no restore performed');
+    try {
+      await tx('readwrite',(s,done,fail)=>{
+        const r=s.getAll();
+        r.onsuccess=()=>{try{
+          if(recordKey(r.result)!==recordKey(expected.records) || canonical(readLibraries())!==canonical(expected.libraries)) throw Error('Local workspace changed; no restore performed');
+          // Remove old library values first, avoiding needless temporary quota use.
+          for(const k of LIB_KEYS) {
+            const before=localStorage.getItem(k), after=Object.hasOwn(next.libraries,k)?next.libraries[k]:null;
+            if(before===after) continue;
+            if(after===null) localStorage.removeItem(k);else localStorage.setItem(k,after);
+            writes.push({k,before,after});
+          }
+          s.clear();
+          for(const x of next.records) s.add(copy(x));
+          done(true);
+        }catch(e){fail(e)}};
+      });
+    }catch(e){
+      let rollbackFailed=false;
+      for(const w of writes.reverse()){
+        try{if(localStorage.getItem(w.k)===w.after){if(w.before===null)localStorage.removeItem(w.k);else localStorage.setItem(w.k,w.before)}}
+        catch(_){rollbackFailed=true}
+      }
+      if(rollbackFailed) throw Error('Restore failed and local library rollback was incomplete. Recover using the pre-restore workspace backup.');
+      throw e;
+    }
+    changed();return next.records.length;
+  }
+
   const user = {can: async permission => permission === 'data.write'};
   const services = {db, downloads, assets, user};
   if (!root.claude) root.claude = {use: async service => { if (!Object.hasOwn(services, service)) throw Error('Unsupported Artifact service'); if (service === 'db') { try { await open(); } catch (e) { const warn=()=>{const w=document.createElement('div');w.textContent='StoryStudio: database unavailable; changes are not persistent. Do not edit production data.';w.style.cssText='padding:12px;background:#a3403a;color:white';document.body.prepend(w);};if(document.body)warn();else document.addEventListener('DOMContentLoaded',warn,{once:true}); throw e; } } return services[service]; }};
-  root.StoryStudioBrowserBackup = Object.freeze({exportBackup, importBackup, save: downloads.save});
+  root.StoryStudioBrowserBackup = Object.freeze({exportBackup, importBackup, exportWorkspace, normalizeWorkspace, replaceWorkspace, canonical, save: downloads.save});
 })(window);
