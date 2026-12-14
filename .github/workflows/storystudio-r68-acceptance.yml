@@ -1,0 +1,111 @@
+name: StoryStudio r68 browser acceptance
+on:
+  push:
+    branches:
+      - migration/storystudio-full-ui-recovery
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install browser test dependency
+        run: python -m pip install playwright==1.57.0
+      - name: Browser acceptance with synthetic records only
+        shell: bash
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+          from threading import Thread
+          from functools import partial
+          import json, shutil, tempfile
+          from playwright.sync_api import sync_playwright
+          root=Path.cwd()
+          server=ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,directory=str(root)))
+          Thread(target=server.serve_forever,daemon=True).start()
+          origin=f'http://127.0.0.1:{server.server_port}'
+          url=origin+'/full/'
+          checks=[]
+          def passed(name):
+              checks.append(name)
+              print('PASS',name,flush=True)
+          errors=[]
+          with sync_playwright() as p:
+              executable=shutil.which('google-chrome') or shutil.which('chromium') or shutil.which('chromium-browser')
+              if not executable: raise RuntimeError('Runner Chrome executable unavailable')
+              browser=p.chromium.launch(executable_path=executable,headless=True,args=['--no-sandbox'])
+              ctx=browser.new_context(accept_downloads=True)
+              ctx.route('**/*',lambda route:route.continue_() if route.request.url.startswith(origin+'/') else route.abort())
+              page=ctx.new_page()
+              page.on('pageerror',lambda e:errors.append(str(e)))
+              page.on('dialog',lambda d:d.accept())
+              page.goto(url+'backup.html')
+              page.wait_for_function('!!window.StoryStudioBrowserBackup')
+              page.get_by_text('เรื่องทั้งหมด: 0',exact=True).wait_for()
+              passed('fresh IndexedDB')
+              fixture={'format':'storystudio.browser-backup/1','records':[{'path':'projects/qa1','data':{'title':'QA synthetic story','genre':'horror','targetMin':1,'targetMax':2,'createdAt':1,'cps':8,'logline':'Synthetic fixture'}}]}
+              page.locator('#file').set_input_files({'name':'qa.json','mimeType':'application/json','buffer':json.dumps(fixture).encode()})
+              page.get_by_text('Imported: 1 records',exact=True).wait_for()
+              page.get_by_text('เรื่องทั้งหมด: 1',exact=True).wait_for()
+              passed('private import UI with synthetic data')
+              page.locator('#file').set_input_files({'name':'qa.json','mimeType':'application/json','buffer':json.dumps(fixture).encode()})
+              page.locator('#status').get_by_text('Backup conflicts with existing records; no records were overwritten',exact=True).wait_for()
+              passed('duplicate import rejected')
+              assert page.evaluate("""async()=>{const d=await claude.use('db');await d.doc('projects/qa1/scenes/s1').set({title:'scene'});await d.doc('projects/qa1').update({duration:65});const s=await d.doc('projects/qa1').get();return s.exists&&s.data().duration===65&&(await d.collection('projects').get()).docs.length===1&&(await d.collection('projects/qa1/scenes').get()).docs.length===1}""")
+              passed('create update and collection isolation')
+              assert page.evaluate("""async()=>{const db=await claude.use('db');return new Promise(async(resolve,reject)=>{const timer=setTimeout(()=>reject(Error('watch timeout')),5000);const off=db.doc('projects/qa1').onSnapshot(s=>{if(s.exists&&s.data().duration===66){clearTimeout(timer);off();resolve(true)}},reject);await db.doc('projects/qa1').update({duration:66})})}""")
+              passed('document snapshot notification')
+              page.reload()
+              page.wait_for_function('!!window.StoryStudioBrowserBackup')
+              assert page.evaluate("async()=>{const d=await claude.use('db');return (await d.doc('projects/qa1').get()).data().duration===66}")
+              passed('IndexedDB persistence after reload')
+              assert page.evaluate("""async()=>{const a=await claude.use('assets');const b=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j9xkAAAAASUVORK5CYII='),c=>c.charCodeAt(0));const r=await a.upload(new Blob([b],{type:'image/png'}));let rejected=false;try{await a.upload(new Blob(['bad'],{type:'text/html'}))}catch{rejected=true}return r.url.startsWith('data:image/png;base64,')&&r.sizeBytes===b.length&&rejected}""")
+              passed('image storage and invalid MIME rejection')
+              assert page.evaluate("""async()=>{const db=await claude.use('db');try{await db.doc('projects/missing').update({x:1});return false}catch{return !(await db.doc('projects/missing').get()).exists}}""")
+              passed('missing update rejected')
+              with page.expect_download() as event: page.locator('#export').click()
+              download=event.value
+              assert download.suggested_filename=='StoryStudio-r68-browser-backup.json'
+              records=json.loads(Path(download.path()).read_text())['records']
+              assert len(records)==3 and any(r['path']=='projects/qa1' and r['data']['duration']==66 for r in records)
+              passed('actual backup download')
+              second=ctx.new_page()
+              second.on('pageerror',lambda e:errors.append(str(e)))
+              second.goto(url+'backup.html')
+              page.evaluate("""async()=>{window.qaSeen=false;const db=await claude.use('db');window.qaOff=db.doc('projects/qa1').onSnapshot(s=>{if(s.exists&&s.data().duration===67)window.qaSeen=true})}""")
+              second.evaluate("async()=>{const db=await claude.use('db');await db.doc('projects/qa1').update({duration:67})}")
+              page.wait_for_function('window.qaSeen')
+              page.evaluate('window.qaOff()')
+              passed('cross-tab IndexedDB change notification')
+              second.close()
+              page.goto(url)
+              page.get_by_text('เรื่องทั้งหมด (1)',exact=True).wait_for()
+              page.get_by_text('QA synthetic story',exact=True).wait_for()
+              page.locator('[data-act="openP"]').click()
+              page.wait_for_function("document.querySelector('#ttl').textContent==='QA synthetic story'")
+              passed('original r68 project list and board')
+              page.evaluate("location.hash='#story'")
+              field=page.locator('[data-c="project"][data-k="logline"]')
+              field.fill('Synthetic edited in UI')
+              field.press('Tab')
+              page.wait_for_function("""async()=>{const d=await claude.use('db');return (await d.doc('projects/qa1').get()).data().logline==='Synthetic edited in UI'}""")
+              page.reload()
+              page.wait_for_function("document.querySelector('#ttl').textContent==='QA synthetic story'")
+              page.evaluate("location.hash='#story'")
+              assert field.input_value()=='Synthetic edited in UI'
+              passed('original editor saves changes across reload')
+              page.evaluate("location.hash='#studio'")
+              page.frame_locator('#studioFrame').locator('canvas').first.wait_for(timeout=20000)
+              passed('embedded original Character Studio loads')
+              assert not errors, errors
+              passed('zero uncaught page errors')
+              browser.close()
+          server.shutdown()
+          print(json.dumps({'status':'PASS','count':len(checks),'checks':checks},ensure_ascii=False))
+          PY
