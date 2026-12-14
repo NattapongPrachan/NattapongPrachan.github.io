@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>StoryStudio</title><meta name="description" content="เปิดบท ฉาก และไทม์ไลน์จากไฟล์ StoryStudio JSON">
+<link rel="stylesheet" href="studio.css"><script type="module" src="studio.mjs"></script></head>
+<body><header><a class="brand" href="./"><span class="logo" aria-hidden="true">S</span>StoryStudio</a><a class="repository" href="https://github.com/NattapongPrachan/AnimationStudio/tree/development/roblox3d/projects/RobloxStudio/BaanNa/workflow">คู่มือและไฟล์จาก GitHub ↗</a></header>
+<main><section class="hero">
+<div class="intro"><h1>เปิดบท<br><span>ดูทุกช็อต</span></h1>
+<p>อ่านบท ดูฉาก และตรวจเวลาใน StoryStudio จากไฟล์ JSON ของ ChatGPT หรือ GitHub</p>
+<div class="actions"><label class="button primary" for="file">เปิดไฟล์ JSON</label><input id="file" type="file" accept=".json,application/json"><button id="demo">ดูตัวอย่าง</button></div></div>
+<div class="poster" aria-hidden="true"><div class="frame"><span>01</span><i></i></div><div class="frame"><span>02</span><i></i></div><div class="frame"><span>03</span><i></i></div></div>
+</section>
+<p id="status" role="status">ไฟล์ที่เลือกจะเปิดในเบราว์เซอร์ของคุณ</p>
+<section id="workspace" hidden aria-labelledby="title"><div class="heading"><div><h2 id="title"></h2><p id="summary"></p></div><div class="actions"><button id="copy">คัดลอกคำสั่งสำหรับ ChatGPT</button><button id="download">ดาวน์โหลด JSON</button></div></div>
+<div id="metrics"></div>
+<div class="editor"><nav id="scenes" aria-label="ฉาก"></nav><div id="list"></div></div>
+</section></main><footer>StoryStudio <span>สำหรับเปิดบทและตรวจช็อต</span></footer></body></html>
