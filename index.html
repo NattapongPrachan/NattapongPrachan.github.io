@@ -1,16 +1,27 @@
 <!doctype html>
 <html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>StoryStudio</title><meta name="description" content="เปิดบท ฉาก และไทม์ไลน์จากไฟล์ StoryStudio JSON">
-<link rel="stylesheet" href="studio.css"><script type="module" src="studio.mjs"></script></head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
+<link rel="stylesheet" href="studio.css"><link rel="stylesheet" href="studio-git.css"><script type="module" src="studio.mjs"></script></head>
 <body><header><a class="brand" href="./"><span class="logo" aria-hidden="true">S</span>StoryStudio</a><a class="repository" href="https://github.com/NattapongPrachan/AnimationStudio/tree/development/roblox3d/projects/RobloxStudio/BaanNa/workflow">คู่มือและไฟล์จาก GitHub ↗</a></header>
 <main><section class="hero">
 <div class="intro"><h1>เปิดบท<br><span>ดูทุกช็อต</span></h1>
-<p>อ่านบท ดูฉาก และตรวจเวลาใน StoryStudio จากไฟล์ JSON ของ ChatGPT หรือ GitHub</p>
-<div class="actions"><label class="button primary" for="file">เปิดไฟล์ JSON</label><input id="file" type="file" accept=".json,application/json"><button id="demo">ดูตัวอย่าง</button></div></div>
+<p>เปิดตอนจาก GitHub เพื่ออ่านและแก้บทกับช็อต หรือใช้ไฟล์ StoryStudio JSON จากเครื่อง</p>
+<div class="actions"><a class="button primary" href="#private-episode">เปิดกระดิ่งย้อนตะกร้า</a><label class="button" for="file">เปิดไฟล์ JSON</label><input id="file" type="file" accept=".json,application/json"><button id="demo">ดูตัวอย่าง</button></div></div>
 <div class="poster" aria-hidden="true"><div class="frame"><span>01</span><i></i></div><div class="frame"><span>02</span><i></i></div><div class="frame"><span>03</span><i></i></div></div>
 </section>
+<section id="private-episode" aria-labelledby="private-title">
+<h2 id="private-title">กระดิ่งย้อนตะกร้า</h2>
+<p>เชื่อม GitHub เพื่อเปิดบทส่วนตัวจาก AnimationStudio แล้วแก้ไขในหน้านี้</p>
+<form id="connect-form">
+<label for="token">GitHub Fine-grained token</label>
+<div class="actions"><input id="token" type="password" required autocomplete="off" spellcheck="false"><button class="primary" id="connect" type="submit">เชื่อมและเปิดตอน</button><button id="disconnect" type="button" hidden>ตัดการเชื่อมต่อ</button></div>
+<small>จำกัดสิทธิ์เฉพาะ AnimationStudio และเลือก Contents เป็น Read and write <a href="https://github.com/settings/personal-access-tokens/new">สร้าง token บน GitHub ↗</a> เว็บใช้ token เฉพาะขณะเปิดหน้านี้</small>
+</form>
+</section>
 <p id="status" role="status">ไฟล์ที่เลือกจะเปิดในเบราว์เซอร์ของคุณ</p>
-<section id="workspace" hidden aria-labelledby="title"><div class="heading"><div><h2 id="title"></h2><p id="summary"></p></div><div class="actions"><button id="copy">คัดลอกคำสั่งสำหรับ ChatGPT</button><button id="download">ดาวน์โหลด JSON</button></div></div>
+<section id="workspace" hidden aria-labelledby="title"><div class="heading"><div><h2 id="title"></h2><p id="summary"></p></div><div class="actions"><button id="save" class="primary" hidden>บันทึกกลับ GitHub</button><button id="copy">คัดลอกคำสั่งสำหรับ ChatGPT</button><button id="download">ดาวน์โหลด JSON</button></div></div>
+<p id="save-status" role="status"></p>
 <div id="metrics"></div>
 <div class="editor"><nav id="scenes" aria-label="ฉาก"></nav><div id="list"></div></div>
 </section></main><footer>StoryStudio <span>สำหรับเปิดบทและตรวจช็อต</span></footer></body></html>

@@ -1,0 +1,12 @@
+#private-episode{border-top:1px solid var(--line);padding:20px 0 24px}
+#private-title{font-size:clamp(24px,3vw,36px)}
+#private-episode p,#private-episode small{color:var(--quiet)}
+#private-episode form>label,#private-episode small{display:block;margin:6px 0}
+#token,textarea{font:inherit;color:var(--paper);background:var(--panel);border:1px solid var(--line);border-radius:7px;padding:9px 12px}
+#token{width:min(330px,100%)}
+.shot-form{padding:12px 0}
+.shot-form label{display:block;margin-bottom:10px}
+.shot-form textarea{display:block;width:100%;min-height:66px;margin-top:4px;resize:vertical}
+.shot-form button{margin-right:8px}
+button:disabled{opacity:.58;cursor:default}
+#save-status{color:var(--pop)}

@@ -1,3 +1,5 @@
+import { changeShot, commitEpisode, githubClient, readEpisode } from "./github.mjs";
+
 export function parseNotebook(raw) {
   const book = JSON.parse(raw.replace(/^\uFEFF/, ""));
   if (book?.format !== "story-notebook/1" || typeof book.project?.title !== "string" ||
@@ -36,6 +38,15 @@ if (typeof document !== "undefined") {
   let notebook;
   let original;
   let filename;
+  let api;
+  let snapshot;
+  let pending = false;
+  let busy = false;
+  let refreshing = false;
+  let activeScene = 0;
+  window.addEventListener("beforeunload", event => {
+    if (pending) event.preventDefault();
+  });
   const say = (message, error = false) => {
     get("status").textContent = message;
     get("status").classList.toggle("error", error);
@@ -52,6 +63,7 @@ if (typeof document !== "undefined") {
     return node;
   }
   function sceneView(index) {
+    activeScene = index;
     const scene = notebook.scenes[index];
     for (const [i, button] of Array.from(get("scenes").children).entries()) {
       button.setAttribute("aria-pressed", String(i === index));
@@ -66,12 +78,56 @@ if (typeof document !== "undefined") {
       description.append(element("p", shot.desc));
       if (shot.size || shot.move) description.append(element("small", [shot.size, shot.move].filter(Boolean).join(" / ")));
       if (shot.narration) description.append(element("blockquote", shot.narration));
+      if (snapshot) {
+        const edit = element("button", "แก้ช็อต");
+        edit.disabled = busy;
+        edit.onclick = () => {
+          const form = document.createElement("form");
+          form.className = "shot-form";
+          const field = (label, value) => {
+            const area = document.createElement("textarea");
+            area.value = value;
+            area.required = true;
+            const wrapper = element("label", label);
+            wrapper.append(area);
+            form.append(wrapper);
+            return area;
+          };
+          const visual = field("ภาพที่เห็น", shot.desc);
+          const spoken = field("บทพูด", shot.narration);
+          spoken.maxLength = 180;
+          const apply = element("button", "ใช้การแก้ไข");
+          const cancel = element("button", "ยกเลิก");
+          cancel.type = "button";
+          cancel.onclick = () => sceneView(index);
+          const result = element("p", "");
+          result.setAttribute("role", "status");
+          form.append(apply, cancel, result);
+          form.onsubmit = event => {
+            event.preventDefault();
+            if (busy) return;
+            try {
+              pending = changeShot(snapshot, index, i, visual.value, spoken.value) || pending;
+              get("save").disabled = !pending || refreshing;
+              get("save-status").textContent = pending ? "มีรายการแก้ไขรอบันทึก" : "";
+              sceneView(index);
+            } catch (error) { result.textContent = error.message; }
+          };
+          edit.replaceWith(form);
+          visual.focus();
+        };
+        description.append(edit);
+      }
       article.append(time, description);
       get("list").append(article);
     }
   }
-  function open(raw, name, isExample = false) {
-    notebook = parseNotebook(raw);
+  function open(raw, name, isExample = false, fromGit = null) {
+    const validated = parseNotebook(raw);
+    snapshot = fromGit;
+    notebook = fromGit ? fromGit.notebook : validated;
+    pending = false;
+    refreshing = false;
     original = raw;
     filename = name;
     get("title").textContent = notebook.project.title;
@@ -87,20 +143,84 @@ if (typeof document !== "undefined") {
     sceneView(0);
     get("download").hidden = isExample;
     get("copy").hidden = isExample;
+    get("save").hidden = !snapshot;
+    get("save").disabled = true;
+    get("save-status").textContent = "";
     get("workspace").hidden = false;
     say(isExample ? "กำลังดูข้อมูลตัวอย่าง" : "เปิดไฟล์ " + name + " แล้ว");
     get("workspace").scrollIntoView({ block: "start" });
   }
+  const confirmDiscard = () => !pending || confirm("ละทิ้งงานแก้ที่ยังไม่ได้บันทึกหรือไม่?");
+  function lock(value) {
+    busy = value;
+    for (const id of ["connect", "disconnect", "demo", "file", "token"]) get(id).disabled = value;
+    get("save").disabled = value || !pending || refreshing;
+  }
+  get("connect-form").onsubmit = async event => {
+    event.preventDefault();
+    if (busy || !confirmDiscard()) return;
+    const tokenInput = get("token");
+    lock(true);
+    say("กำลังเปิดตอนจาก GitHub");
+    try {
+      const connection = githubClient(tokenInput.value.trim());
+      tokenInput.value = "";
+      const current = await readEpisode(connection);
+      api = connection;
+      get("disconnect").hidden = false;
+      open(JSON.stringify(current.notebook), "story-notebook.json", false, current);
+      say("เชื่อม GitHub แล้ว");
+    } catch (error) { say(error.message, true); }
+    finally { lock(false); if (notebook) sceneView(activeScene); }
+  };
+  get("disconnect").onclick = () => {
+    if (busy || !confirmDiscard()) return;
+    api = snapshot = notebook = original = null;
+    pending = refreshing = false;
+    get("token").value = "";
+    get("workspace").hidden = true;
+    get("disconnect").hidden = true;
+    get("list").replaceChildren();
+    get("scenes").replaceChildren();
+    get("title").textContent = get("summary").textContent = get("save-status").textContent = "";
+    say("ตัดการเชื่อมต่อแล้ว");
+  };
+  get("save").onclick = async () => {
+    if (busy || !pending || !snapshot || !api) return;
+    lock(true);
+    sceneView(activeScene);
+    get("save-status").textContent = "กำลังบันทึกไปยัง GitHub";
+    try {
+      const sha = await commitEpisode(api, snapshot);
+      pending = false;
+      refreshing = true;
+      original = JSON.stringify(snapshot.notebook, null, 2) + "\n";
+      const link = element("a", "บันทึกแล้ว · " + sha.slice(0, 7));
+      link.href = "https://github.com/NattapongPrachan/AnimationStudio/commit/" + encodeURIComponent(sha);
+      get("save-status").replaceChildren(link);
+      try {
+        snapshot = await readEpisode(api);
+        notebook = snapshot.notebook;
+        refreshing = false;
+      } catch {
+        get("save-status").append(" · เปิดตอนจาก GitHub อีกครั้งก่อนแก้ต่อ");
+      }
+    } catch (error) { get("save-status").textContent = error.message; }
+    finally { lock(false); sceneView(activeScene); }
+  };
   get("file").addEventListener("change", async event => {
     const file = event.target.files[0];
-    if (!file) return;
+    if (!file || busy || !confirmDiscard()) { event.target.value = ""; return; }
     try { open(await file.text(), file.name); }
     catch (error) { say(error instanceof SyntaxError ? "ไฟล์นี้อ่านเป็น JSON ไม่ได้" : error.message, true); }
     finally { event.target.value = ""; }
   });
-  get("demo").onclick = () => open(JSON.stringify(sample), "example.json", true);
+  get("demo").onclick = () => {
+    if (!busy && confirmDiscard()) open(JSON.stringify(sample), "example.json", true);
+  };
   get("download").onclick = () => {
-    const url = URL.createObjectURL(new Blob([original], { type: "application/json" }));
+    const source = snapshot ? JSON.stringify(snapshot.notebook, null, 2) + "\n" : original;
+    const url = URL.createObjectURL(new Blob([source], { type: "application/json" }));
     const link = document.createElement("a");
     link.href = url;
     link.download = filename;
