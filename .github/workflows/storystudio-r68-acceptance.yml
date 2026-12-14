@@ -25,7 +25,7 @@ jobs:
           from threading import Thread
           from functools import partial
           import json, shutil, tempfile
-          from playwright.sync_api import sync_playwright
+          from playwright.sync_api import sync_playwright, expect
           root=Path.cwd()
           server=ThreadingHTTPServer(('127.0.0.1',0),partial(SimpleHTTPRequestHandler,directory=str(root)))
           Thread(target=server.serve_forever,daemon=True).start()
@@ -46,7 +46,7 @@ jobs:
               page.on('pageerror',lambda e:errors.append(str(e)))
               page.on('dialog',lambda d:d.accept())
               page.goto(url+'backup.html')
-              page.wait_for_function('!!window.StoryStudioBrowserBackup')
+              page.wait_for_function('() => !!window.StoryStudioBrowserBackup')
               page.get_by_text('เรื่องทั้งหมด: 0',exact=True).wait_for()
               passed('fresh IndexedDB')
               fixture={'format':'storystudio.browser-backup/1','records':[{'path':'projects/qa1','data':{'title':'QA synthetic story','genre':'horror','targetMin':1,'targetMax':2,'createdAt':1,'cps':8,'logline':'Synthetic fixture'}}]}
@@ -62,7 +62,7 @@ jobs:
               assert page.evaluate("""async()=>{const db=await claude.use('db');return new Promise(async(resolve,reject)=>{const timer=setTimeout(()=>reject(Error('watch timeout')),5000);const off=db.doc('projects/qa1').onSnapshot(s=>{if(s.exists&&s.data().duration===66){clearTimeout(timer);off();resolve(true)}},reject);await db.doc('projects/qa1').update({duration:66})})}""")
               passed('document snapshot notification')
               page.reload()
-              page.wait_for_function('!!window.StoryStudioBrowserBackup')
+              page.wait_for_function('() => !!window.StoryStudioBrowserBackup')
               assert page.evaluate("async()=>{const d=await claude.use('db');return (await d.doc('projects/qa1').get()).data().duration===66}")
               passed('IndexedDB persistence after reload')
               assert page.evaluate("""async()=>{const a=await claude.use('assets');const b=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j9xkAAAAASUVORK5CYII='),c=>c.charCodeAt(0));const r=await a.upload(new Blob([b],{type:'image/png'}));let rejected=false;try{await a.upload(new Blob(['bad'],{type:'text/html'}))}catch{rejected=true}return r.url.startsWith('data:image/png;base64,')&&r.sizeBytes===b.length&&rejected}""")
@@ -80,7 +80,7 @@ jobs:
               second.goto(url+'backup.html')
               page.evaluate("""async()=>{window.qaSeen=false;const db=await claude.use('db');window.qaOff=db.doc('projects/qa1').onSnapshot(s=>{if(s.exists&&s.data().duration===67)window.qaSeen=true})}""")
               second.evaluate("async()=>{const db=await claude.use('db');await db.doc('projects/qa1').update({duration:67})}")
-              page.wait_for_function('window.qaSeen')
+              page.wait_for_function('() => window.qaSeen === true')
               page.evaluate('window.qaOff()')
               passed('cross-tab IndexedDB change notification')
               second.close()
@@ -88,19 +88,19 @@ jobs:
               page.get_by_text('เรื่องทั้งหมด (1)',exact=True).wait_for()
               page.get_by_text('QA synthetic story',exact=True).wait_for()
               page.locator('[data-act="openP"]').click()
-              page.wait_for_function("document.querySelector('#ttl').textContent==='QA synthetic story'")
+              expect(page.locator('#ttl')).to_have_text('QA synthetic story')
               passed('original r68 project list and board')
-              page.evaluate("location.hash='#story'")
+              page.evaluate("() => {location.hash='#style'}")
               field=page.locator('[data-c="project"][data-k="logline"]')
               field.fill('Synthetic edited in UI')
               field.press('Tab')
               page.wait_for_function("""async()=>{const d=await claude.use('db');return (await d.doc('projects/qa1').get()).data().logline==='Synthetic edited in UI'}""")
               page.reload()
-              page.wait_for_function("document.querySelector('#ttl').textContent==='QA synthetic story'")
-              page.evaluate("location.hash='#story'")
-              assert field.input_value()=='Synthetic edited in UI'
+              expect(page.locator('#ttl')).to_have_text('QA synthetic story')
+              page.evaluate("() => {location.hash='#style'}")
+              expect(field).to_have_value('Synthetic edited in UI')
               passed('original editor saves changes across reload')
-              page.evaluate("location.hash='#studio'")
+              page.evaluate("() => {location.hash='#studio'}")
               page.frame_locator('#studioFrame').locator('canvas').first.wait_for(timeout=20000)
               passed('embedded original Character Studio loads')
               assert not errors, errors
