@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="th"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; frame-src 'self' about: blob:; media-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; frame-src 'self' about: blob:; media-src data: blob:; font-src data:; connect-src https://api.github.com; base-uri 'none'; form-action 'none'">
 <title>StoryStudio · ส่วนตัว</title>
 <style>
 /* Design plan — layout: a production binder. Sticky title band + tab row, then one working surface per tab.
@@ -164,6 +164,7 @@ main.compact{padding-bottom:0}#studioHost{padding-bottom:30px}#studioHost[hidden
 <button class="btn sm" id="importFile" disabled title="เพิ่มเป็นเรื่องใหม่จาก story-project.json หรือไฟล์สำรอง">นำเข้า JSON</button>
 <input id="localFile" hidden type="file" accept=".json,application/json">
 <button class="btn sm" id="backupAll" disabled title="สำรองทุกเรื่องพร้อมตัวละครในสมุด ไม่รวมคลังแยกในหน้าตัวละคร">สำรองทุกเรื่อง</button>
+<button class="btn sm" id="cloudOpen" type="button">☁ บันทึกออนไลน์</button><span id="cloudMini" class="muted" style="font-size:11px">ไม่ได้เชื่อม GitHub</span>
 </div>
 <button class="btn sm" data-act="theme" aria-label="สลับธีมสว่าง/มืด">สลับธีม</button>
     </div>
@@ -1270,7 +1271,7 @@ async function localNotebook(){
     pendingLocal++;localStatus();
     return new Promise((resolve,reject)=>{
       const tx=store.transaction('records','readwrite');
-      tx.oncomplete=()=>{notify(keys);channel?.postMessage(keys);resolve()};
+      tx.oncomplete=()=>{notify(keys);channel?.postMessage(keys);window.StoryStudioCloudSync?.localChanged();resolve()};
       tx.onabort=()=>reject(tx.error||Error('ไม่สามารถเขียนข้อมูล'));
       try{action(tx.objectStore('records'))}catch(e){tx.abort();reject(e)}
     }).catch(e=>{localFailed=true;throw e}).finally(()=>{pendingLocal--;localStatus()})
@@ -1354,6 +1355,46 @@ async function localNotebook(){
       openProject(first);toast('เพิ่ม '+projects.length+' เรื่องแล้ว')
     }catch(e){toast('นำเข้าไม่สำเร็จ กรุณาตรวจไฟล์ story-project.json หรือไฟล์สำรองและพื้นที่จัดเก็บ')}
   };
+
+  window.StoryStudioCloudAPI = {
+    snapshot: async () => {
+      await Promise.all(Object.values(Q));
+      const rows=await read();
+      const projects=rows.filter(x=>parent(x.path)==='projects').map(x=>{
+        const entry={project:{...x.data,id:x.path.split('/')[1]}};
+        for(const c of COLS)entry[c]=rows.filter(y=>parent(y.path)===x.path+'/'+c).map(y=>({...y.data,id:y.path.split('/').pop()}));
+        return entry;
+      });
+      return {format:'StoryStudio-projects/1',date:new Date().toISOString(),projects};
+    },
+    restore: async payload => {
+      if(payload?.format!=='StoryStudio-projects/1'||!Array.isArray(payload.projects)||!payload.projects.length||payload.projects.length>100)
+        throw Error('ข้อมูล GitHub ไม่ใช่ StoryStudio backup ที่ถูกต้อง');
+      const rows=[],ids=new Set();
+      const valid=x=>typeof x==='string'&&/^[a-zA-Z0-9_.~:@+-]{1,100}$/.test(x);
+      function add(path,data){if(ids.has(path)||rows.length>=10000)throw Error('ข้อมูลซ้ำหรือใหญ่เกินไป');ids.add(path);rows.push({path,data})}
+      for(const entry of payload.projects){
+        if(!entry?.project||!valid(entry.project.id)||typeof entry.project.title!=='string')throw Error('ข้อมูลเรื่องไม่ถูกต้อง');
+        const {id,...data}=entry.project,root='projects/'+id;add(root,data);
+        for(const c of COLS){
+          const list=entry[c]??[];if(!Array.isArray(list))throw Error('ข้อมูล '+c+' ไม่ถูกต้อง');
+          for(const row of list){
+            if(!row||!valid(row.id))throw Error('ข้อมูล '+c+' ไม่ถูกต้อง');
+            const {id:rid,...record}=row;
+            if(record.imgUrl&&!/^data:image\/(png|jpeg|webp);base64,/i.test(record.imgUrl)){delete record.imgUrl;delete record.imgId}
+            add(root+'/'+c+'/'+rid,record);
+          }
+        }
+      }
+      const backup=await window.StoryStudioCloudAPI.snapshot();
+      if(!confirm('โหลด '+payload.projects.length+' เรื่องจาก GitHub และแทนที่เรื่องในเบราว์เซอร์นี้?'+
+        (backup.projects.length?'\nระบบจะดาวน์โหลดสำรองเรื่องเดิมก่อนแทนที่':'')))return false;
+      if(backup.projects.length)downloadLocal({filename:'StoryStudio-before-cloud-'+new Date().toISOString().slice(0,19).replaceAll(':','-')+'.json',data:JSON.stringify(backup)});
+      await writeLocal(rows.map(x=>x.path),os=>{os.clear();for(const r of rows)os.put(r)});
+      setTimeout(()=>location.reload(),300);
+      return true;
+    }
+  };
   localStatus()
 }
 
@@ -1379,4 +1420,18 @@ async function localNotebook(){
 
 
 
+
+<dialog id="cloudDialog" style="border:1px solid #b9c8bf;border-radius:14px;padding:22px;width:min(94vw,600px);max-height:88vh;overflow:auto;background:#f5f7f4;color:#1b2326;box-shadow:0 14px 50px #0004">
+  <div class="row sp"><h2>☁ StoryStudio · GitHub Cloud</h2><button class="btn" type="button" id="cloudClose">ปิด</button></div>
+  <p>บันทึกเรื่อง ฉาก ช็อต และตัวละครลง <b>GitHub Private Repository</b> ไม่ลงเว็บไซต์สาธารณะ</p>
+  <p class="muted"><code>NattapongPrachan/IllustratorAnimation</code><br><code>story-data/StoryStudio-projects.json</code></p>
+  <label class="f"><span>Fine-grained GitHub Token (Contents: Read and write เฉพาะ IllustratorAnimation)</span><input id="cloudToken" type="password" autocomplete="off" spellcheck="false" placeholder="GitHub Token"></label>
+  <div class="row" style="margin-top:12px"><button class="btn pri" type="button" id="cloudConnect">เชื่อม GitHub</button><button class="btn" type="button" id="cloudDisconnect">ตัดการเชื่อมต่อ</button></div>
+  <hr style="margin:16px 0">
+  <div class="row"><button class="btn pri" type="button" id="cloudPush">↑ บันทึกขึ้น GitHub</button><button class="btn" type="button" id="cloudPull">↓ โหลดจาก GitHub</button></div>
+  <label style="display:flex;gap:8px;margin:14px 0"><input id="cloudAuto" type="checkbox" checked> ซิงก์อัตโนมัติหลังเริ่มซิงก์ครั้งแรก (ประมาณ 20 วินาทีหลังแก้ไข)</label>
+  <p id="cloudDetail" aria-live="polite" class="banner">ไม่ได้เชื่อม GitHub · บันทึกในเครื่องเท่านั้น</p>
+  <p class="muted" style="font-size:12px">ครั้งแรกให้เลือกบันทึกขึ้น GitHub หรือโหลดจาก GitHub ก่อน ระบบไม่ทับข้อมูลจากอุปกรณ์อื่นเงียบ ๆ และ Token ใช้เฉพาะในแท็บนี้ ไม่ถูกบันทึกลงเว็บ</p>
+</dialog>
+<script src="cloud-sync.js"></script>
 </body></html>
