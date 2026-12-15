@@ -12,7 +12,7 @@
     pull: $('cloudPull'), push: $('cloudPush'), auto: $('cloudAuto'),
     detail: $('cloudDetail'), close: $('cloudClose')
   };
-  if (!ui.open || !ui.dlg || !window.StoryStudioCloudAPI) return;
+  if (!ui.open || !ui.dlg) return;
 
   let token = '', connected = false, ready = false, knownBlob = null;
   let busy = false, timer = null, auto = true, dirty = false;
@@ -107,6 +107,7 @@
   }
   async function save() {
     if (!connected) return;
+    if (!window.StoryStudioCloudAPI) throw Error('ระบบจัดเก็บในเครื่องยังไม่พร้อม กรุณาลองอีกครั้ง');
     const snapshot = await window.StoryStudioCloudAPI.snapshot();
     if (!snapshot.projects.length && !ready) {
       note('ยังไม่มีเรื่องให้บันทึกบน GitHub',true);return;
@@ -142,6 +143,7 @@
     const parsed = JSON.parse(fromBase64(blob.content));
     // The bridge validates the backup, saves the old local data first, then
     // replaces the local snapshot atomically after explicit user confirmation.
+    if (!window.StoryStudioCloudAPI) throw Error('ระบบจัดเก็บในเครื่องยังไม่พร้อม กรุณาลองอีกครั้ง');
     const ok = await window.StoryStudioCloudAPI.restore(parsed);
     if (!ok) { note('ยกเลิกการโหลดจาก GitHub',false);return; }
     knownBlob = now.blob; ready = true; dirty = false;
